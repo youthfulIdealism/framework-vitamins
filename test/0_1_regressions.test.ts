@@ -2,6 +2,7 @@ import assert from "assert";
 
 import { generated_collection_interface, result } from '../dist/type_generated_collection.js'
 import { Vitamins } from '../dist/vitamins.js'
+import { deep_equal } from '../dist/deep_equals.js'
 
 import { Client, Institution, Mutualism, Project, gen_institution, gen_client, gen_project, gen_mutualism } from './utils/testing_harness.js'
 
@@ -564,4 +565,67 @@ describe('Bug Regressions', function () {
             assert.equal(vitamins.all_queries.size, 0);
             assert.equal(vitamins.documents.size, 0);
         });
+
+        it(`queries with different Date parameters should not be treated as duplicates`, async function () {
+            let {
+                vue,
+                api
+            } = get_setup();
+
+            let vitamins = new Vitamins(vue);
+            let query_1 = await vitamins.query(api.collection('institution'), { after: new Date(1000) }).run();
+            let query_2 = await vitamins.query(api.collection('institution'), { after: new Date(2000) }).run();
+            let query_3 = await vitamins.query(api.collection('institution'), { after: new Date(1000) }).run();
+
+            assert.notEqual(query_1.query.id, query_2.query.id);
+            assert.equal(query_1.query.id, query_3.query.id);
+        });
+
+        it(`queries with equal arrays of objects as parameters should be treated as duplicates`, async function () {
+            let {
+                vue,
+                api
+            } = get_setup();
+
+            let vitamins = new Vitamins(vue);
+            let query_1 = await vitamins.query(api.collection('institution'), { advanced_query: { $or: [{ name: 'a' }, { name: 'b' }] }, tags: [{ id: 1 }] }).run();
+            let query_2 = await vitamins.query(api.collection('institution'), { advanced_query: { $or: [{ name: 'a' }, { name: 'b' }] }, tags: [{ id: 1 }] }).run();
+            let query_3 = await vitamins.query(api.collection('institution'), { advanced_query: { $or: [{ name: 'a' }, { name: 'c' }] }, tags: [{ id: 1 }] }).run();
+
+            assert.equal(query_1.query.id, query_2.query.id);
+            assert.notEqual(query_1.query.id, query_3.query.id);
+        });
+
+        it(`queries should only be duplicates when every parameter matches, not just the first object parameter`, async function () {
+            let {
+                vue,
+                api
+            } = get_setup();
+
+            let vitamins = new Vitamins(vue);
+            let query_1 = await vitamins.query(api.collection('institution'), { advanced_query: { $and: [] }, name: 'a' }).run();
+            let query_2 = await vitamins.query(api.collection('institution'), { advanced_query: { $and: [] }, name: 'b' }).run();
+
+            assert.notEqual(query_1.query.id, query_2.query.id);
+        });
+});
+
+describe('deep_equal', function () {
+    it(`should compare Dates by value`, function () {
+        assert.ok(deep_equal(new Date(1000), new Date(1000)));
+        assert.ok(!deep_equal(new Date(1000), new Date(2000)));
+        assert.ok(!deep_equal({ at: new Date(1000) }, { at: new Date(2000) }));
+        assert.ok(!deep_equal(new Date(1000), {}));
+    });
+
+    it(`should compare arrays element by element, including objects`, function () {
+        assert.ok(deep_equal([{ a: 1 }, [2]], [{ a: 1 }, [2]]));
+        assert.ok(!deep_equal([{ a: 1 }], [{ a: 2 }]));
+        assert.ok(!deep_equal([1, 2], [1]));
+    });
+
+    it(`should not treat an array and an object with the same keys as equal`, function () {
+        assert.ok(!deep_equal([], {}));
+        assert.ok(!deep_equal(['x'], { 0: 'x' }));
+    });
 });

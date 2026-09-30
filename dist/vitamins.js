@@ -77,7 +77,7 @@ class QueryShape {
             if (!this.query_parameters || !query.query_parameters) {
                 return false;
             }
-            if (!compare_query_parameters(query.query_parameters, this.query_parameters)) {
+            if (!deep_equal(query.query_parameters, this.query_parameters)) {
                 return false;
             }
         }
@@ -210,44 +210,6 @@ class Query extends QueryShape {
         }
         return undefined;
     }
-}
-function compare_query_parameters(a, b) {
-    let key_value_a = Object.entries(a);
-    if (key_value_a.length !== Object.keys(b).length) {
-        return false;
-    }
-    for (let [key, value_a] of key_value_a) {
-        let value_b = b[key];
-        if (typeof value_a !== typeof value_b) {
-            return false;
-        }
-        if (Array.isArray(value_a)) {
-            if (!Array.isArray(value_b)) {
-                return false;
-            }
-            if (!compare_array(value_a, value_b)) {
-                return false;
-            }
-        }
-        else if (value_a !== value_b) {
-            if (typeof value_a === 'object') {
-                return deep_equal(value_a, value_b);
-            }
-            return false;
-        }
-    }
-    return true;
-}
-function compare_array(a, b) {
-    if (a.length !== b.length) {
-        return false;
-    }
-    for (let q = 0; q < a.length; q++) {
-        if (a[q] !== b[q]) {
-            return false;
-        }
-    }
-    return true;
 }
 function quickprint(query) {
     return {
