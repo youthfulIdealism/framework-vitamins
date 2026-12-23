@@ -368,25 +368,38 @@ export class Vitamins {
         return added;
     }
     _run_generator(document, generator, rewalking = new Set()) {
-        let child_query = generator.generator_function(document.document);
-        let link = document.links.get(generator);
-        if (!child_query) {
-            if (link) {
-                this._remove_link(link);
-            }
-            return undefined;
+        let generated = generator.generator_function(document.document);
+        let child_queries = generated === undefined ? [] : Array.isArray(generated) ? generated : [generated];
+        let existing_links = document.links.get(generator) ?? [];
+        let removable_links = existing_links.slice(child_queries.length);
+        let reusable_links = existing_links.slice(0, child_queries.length);
+        let new_links = [];
+        for (let link of removable_links) {
+            this._remove_link(link);
         }
-        if (!link) {
-            link = new Link(document, generator);
-            document.links.set(generator, link);
+        for (let q = existing_links.length; q < child_queries.length; q++) {
+            let link = new Link(document, generator);
             generator.links.add(link);
+            new_links.push(link);
         }
-        this._resolve_query(child_query, link, rewalking);
-        return link;
+        let links = [...reusable_links, ...new_links];
+        if (links.length > 0) {
+            document.links.set(generator, links);
+        }
+        for (let q = 0; q < child_queries.length; q++) {
+            this._resolve_query(child_queries[q], links[q], rewalking);
+        }
+        return links;
     }
     _remove_link(link) {
         if (link.document && link.generator) {
-            link.document.links.delete(link.generator);
+            let siblings = link.document.links.get(link.generator)?.filter(sibling => sibling !== link) ?? [];
+            if (siblings.length > 0) {
+                link.document.links.set(link.generator, siblings);
+            }
+            else {
+                link.document.links.delete(link.generator);
+            }
         }
         link.generator?.links.delete(link);
         link.query?.parents.delete(link);
@@ -415,15 +428,14 @@ export class Vitamins {
             query.documents.add(document);
             document.parents.add(query);
         }
-        let previous_links = new Set(document.links.values());
+        let previous_links = new Set(Array.from(document.links.values()).flat());
         let refreshed_links = new Set();
         for (let parent_query of Array.from(document.parents)) {
             for (let generator of Array.from(parent_query.generators.values())) {
                 if (generator.sources.size === 0) {
                     continue;
                 }
-                let link = this._run_generator(document, generator);
-                if (link) {
+                for (let link of this._run_generator(document, generator)) {
                     refreshed_links.add(link);
                 }
             }
@@ -498,9 +510,9 @@ export class Vitamins {
                 }
             }
             else {
-                for (let [generator, link] of node.links) {
+                for (let [generator, links] of node.links) {
                     if (marked.has(generator)) {
-                        mark(link);
+                        links.forEach(mark);
                     }
                 }
             }
@@ -545,8 +557,12 @@ export class Vitamins {
                         document.parents.delete(query);
                     }
                 }
-                for (let [generator, link] of Array.from(document.links)) {
-                    if (!marked.has(link)) {
+                for (let [generator, links] of Array.from(document.links)) {
+                    let marked_links = links.filter(link => marked.has(link));
+                    if (marked_links.length > 0) {
+                        document.links.set(generator, marked_links);
+                    }
+                    else {
                         document.links.delete(generator);
                     }
                 }

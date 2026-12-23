@@ -270,7 +270,7 @@ describe('Bug Regressions', function () {
 
             // the duplicate should have been swapped out for the existing query
             assert.equal(vitamins.queries_by_collection.get('institution')!.size, 1);
-            assert.ok(Array.from(vitamins.documents.get(client_1._id)!.links.values()).some(link => link.query === top.query));
+            assert.ok(Array.from(vitamins.documents.get(client_1._id)!.links.values()).flat().some(link => link.query === top.query));
 
             // once the client moves and the top-level listener goes away, nothing should hold institution_1
             client_1.institution_id = institution_2._id;
@@ -348,7 +348,7 @@ describe('Bug Regressions', function () {
                 return {
                     queries: queries.length,
                     generators: queries.reduce((sum, ele) => sum + ele.generators.size, 0),
-                    links: Array.from(vitamins.documents.values()).reduce((sum, ele) => sum + ele.links.size, 0),
+                    links: Array.from(vitamins.documents.values()).reduce((sum, ele) => sum + Array.from(ele.links.values()).flat().length, 0),
                 };
             }
             let before = count();
@@ -561,6 +561,54 @@ describe('Bug Regressions', function () {
             // and once nothing is listening, none of it should survive
             query_1.unlisten();
             query_2.unlisten();
+            assert.deepEqual(vue, gen_vue());
+            assert.equal(vitamins.all_queries.size, 0);
+            assert.equal(vitamins.documents.size, 0);
+        });
+
+        it(`a generator returning several queries should load all of them, and drop the ones it stops returning`, async function () {
+            let institution = gen_institution('test institution')
+            let client_1 = gen_client(institution, 'test client 1')
+            let project_1 = gen_project(institution, client_1, 'test project 1')
+            let project_2 = gen_project(institution, client_1, 'test project 2')
+            let {
+                vue,
+                api
+            } = get_setup(database(institution), database(client_1), database(project_1, project_2));
+            let clients = api.collection('institution').document(institution._id).collection('client') as Client;
+            let projects = api.collection('institution').document(institution._id).collection('project') as Project;
+
+            let vitamins = new Vitamins(vue);
+
+            let project_ids: string[] | undefined = [project_1._id, project_2._id];
+            let query = await vitamins.query(clients, {},
+                () => project_ids?.map(project_id => vitamins.document(projects.document(project_id)))
+            ).run();
+            await sleep(20);
+            assert.ok(vue.projects.has(project_1._id));
+            assert.ok(vue.projects.has(project_2._id));
+            assert.equal(vitamins.documents.get(client_1._id)!.links.size, 1);
+            assert.equal(Array.from(vitamins.documents.get(client_1._id)!.links.values())[0].length, 2);
+
+            project_ids = [project_2._id];
+            vitamins.update_document_from_external(client_1._id, structuredClone(client_1));
+            await sleep(20);
+            assert.ok(!vue.projects.has(project_1._id));
+            assert.ok(vue.projects.has(project_2._id));
+
+            project_ids = undefined;
+            vitamins.update_document_from_external(client_1._id, structuredClone(client_1));
+            await sleep(20);
+            assert.equal(vue.projects.size, 0);
+            assert.equal(vitamins.documents.get(client_1._id)!.links.size, 0);
+
+            project_ids = [project_1._id, project_2._id];
+            vitamins.update_document_from_external(client_1._id, structuredClone(client_1));
+            await sleep(20);
+            assert.ok(vue.projects.has(project_1._id));
+            assert.ok(vue.projects.has(project_2._id));
+
+            query.unlisten();
             assert.deepEqual(vue, gen_vue());
             assert.equal(vitamins.all_queries.size, 0);
             assert.equal(vitamins.documents.size, 0);

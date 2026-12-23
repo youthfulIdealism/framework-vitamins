@@ -2,12 +2,12 @@ import { App } from 'vue';
 import { generated_collection_interface, generated_document_interface, Infer_Collection_Returntype, Infer_Query_Parameters, result } from './type_generated_collection.js';
 type query_operation = "get" | "query";
 type query_reference = generated_collection_interface<result> | generated_document_interface<result>;
-type child_generator<T extends result> = (result: T) => QuerySpec | undefined;
+type child_generator<T extends result> = (result: T) => QuerySpec | QuerySpec[] | undefined;
 declare class Document {
     id: string;
     vitamins: Vitamins;
     parents: Set<Query>;
-    links: Map<Generator, Link>;
+    links: Map<Generator, Link[]>;
     reference: generated_collection_interface<result> | generated_document_interface<result>;
     document: result;
     constructor(vitamins: Vitamins, reference: generated_document_interface<result>, document: result);
@@ -97,7 +97,7 @@ export declare class Vitamins {
         fetch?: Promise<void>;
     };
     _set_generators_contributed_by_link(link: Link, generator_functions: child_generator<result>[]): Generator[];
-    _run_generator(document: Document, generator: Generator, rewalking?: ReadonlySet<Query>): Link;
+    _run_generator(document: Document, generator: Generator, rewalking?: ReadonlySet<Query>): Link[];
     _remove_link(link: Link): void;
     _update_data(reference: generated_collection_interface<result> | generated_document_interface<result> | undefined, document_id: string, data: result, query?: Query, collect_garbage?: boolean): void;
     _schedule_garbage_collection(): void;

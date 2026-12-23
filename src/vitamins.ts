@@ -7,7 +7,7 @@ import { resolve } from 'path';
 
 type query_operation = "get" | "query";
 type query_reference = generated_collection_interface<result> | generated_document_interface<result>;
-type child_generator<T extends result> = (result: T) => QuerySpec | undefined;
+type child_generator<T extends result> = (result: T) => QuerySpec | QuerySpec[] | undefined;
 
 /*
     The graph has four kinds of node:
@@ -17,6 +17,8 @@ type child_generator<T extends result> = (result: T) => QuerySpec | undefined;
     Document  --+
                 +--Link-->   Query       what one generator produced from one document
     Generator --+
+
+    A generator can produce several queries from one document, with one Link for each.
 
     A Link with no document or generator is a root: a run() from outside, which keeps its query alive
     until it's unlistened. Links are also the sources that contribute generators to the query they point
@@ -37,8 +39,8 @@ class Document {
 
     vitamins: Vitamins;
     parents: Set<Query>;
-    // the links produced from this document, one per generator
-    links: Map<Generator, Link>;
+    // the links produced from this document, one per query each generator returned
+    links: Map<Generator, Link[]>;
     reference: generated_collection_interface<result> | generated_document_interface<result>;
     document: result;
 
@@ -58,7 +60,7 @@ class Generator {
     generator_function: child_generator<result>;
     // the links contributing this generator to its query
     sources: Set<Link>;
-    // the links this generator produced, one per document of its query
+    // the links this generator produced, one per query it returned for each document of its query
     links: Set<Link>;
 
     constructor(parent_query: Query, generator_function: child_generator<result>) {
@@ -467,28 +469,49 @@ export class Vitamins {
         return added;
     }
 
-    // runs one generator against one document, creating, refreshing, or removing the link between them.
-    // Returns the link, if the generator produced anything.
+    // runs one generator against one document, creating, refreshing, or removing the links between them.
+    // Returns the links, one per query the generator produced.
     _run_generator(document: Document, generator: Generator, rewalking: ReadonlySet<Query> = new Set()) {
-        let child_query = generator.generator_function(document.document);
-        let link = document.links.get(generator);
-        if(!child_query) {
-            if(link) { this._remove_link(link); }
-            return undefined;
+        let generated = generator.generator_function(document.document);
+        let child_queries = generated === undefined ? [] : Array.isArray(generated) ? generated : [generated];
+
+        // existing links are reused in order. A reused link pointed at a different query gets
+        // rewired by _resolve_query, so it doesn't matter if the generator reorders its results.
+        let existing_links = document.links.get(generator) ?? [];
+        let removable_links = existing_links.slice(child_queries.length);
+        let reusable_links = existing_links.slice(0, child_queries.length);
+        let new_links: Link[] = [];
+        
+        for(let link of removable_links) { this._remove_link(link); }
+        // if there aren't enough links to reuse, make some more
+        for(let q = existing_links.length; q < child_queries.length; q++) {
+            let link = new Link(document, generator);
+            generator.links.add(link);
+            new_links.push(link);
         }
 
-        if(!link) {
-            link = new Link(document, generator);
-            document.links.set(generator, link);
-            generator.links.add(link);
+        let links = [...reusable_links, ...new_links];
+
+        if(links.length > 0) {
+            document.links.set(generator, links);
         }
+
         // child queries fetch in the background
-        this._resolve_query(child_query, link, rewalking);
-        return link;
+        for(let q = 0; q < child_queries.length; q++) {
+            this._resolve_query(child_queries[q], links[q], rewalking);
+        }
+        return links;
     }
 
     _remove_link(link: Link) {
-        if(link.document && link.generator) { link.document.links.delete(link.generator); }
+        if(link.document && link.generator) {
+            let siblings = link.document.links.get(link.generator)?.filter(sibling => sibling !== link) ?? [];
+            if(siblings.length > 0) {
+                link.document.links.set(link.generator, siblings);
+            } else {
+                link.document.links.delete(link.generator);
+            }
+        }
         link.generator?.links.delete(link);
         link.query?.parents.delete(link);
         for(let generator of link.contributed) {
@@ -525,13 +548,14 @@ export class Vitamins {
 
         // regenerate the document's links from every generator of every query it belongs to. Generators with
         // no source are waiting to be collected, so don't run them.
-        let previous_links = new Set(document.links.values());
+        let previous_links = new Set(Array.from(document.links.values()).flat());
         let refreshed_links = new Set<Link>();
         for(let parent_query of Array.from(document.parents)) {
             for(let generator of Array.from(parent_query.generators.values())) {
                 if(generator.sources.size === 0) { continue; }
-                let link = this._run_generator(document, generator);
-                if(link) { refreshed_links.add(link); }
+                for(let link of this._run_generator(document, generator)) {
+                    refreshed_links.add(link);
+                }
             }
         }
 
@@ -611,8 +635,8 @@ export class Vitamins {
                     if(marked.has(link.document!)) { mark(link); }
                 }
             } else {
-                for(let [generator, link] of node.links) {
-                    if(marked.has(generator)) { mark(link); }
+                for(let [generator, links] of node.links) {
+                    if(marked.has(generator)) { links.forEach(mark); }
                 }
             }
         }
@@ -649,8 +673,13 @@ export class Vitamins {
                 for(let query of Array.from(document.parents)) {
                     if(!marked.has(query)) { document.parents.delete(query); }
                 }
-                for(let [generator, link] of Array.from(document.links)) {
-                    if(!marked.has(link)) { document.links.delete(generator); }
+                for(let [generator, links] of Array.from(document.links)) {
+                    let marked_links = links.filter(link => marked.has(link));
+                    if(marked_links.length > 0) {
+                        document.links.set(generator, marked_links);
+                    } else {
+                        document.links.delete(generator);
+                    }
                 }
                 continue;
             }
